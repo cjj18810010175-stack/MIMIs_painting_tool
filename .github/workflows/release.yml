@@ -1,0 +1,90 @@
+name: Release Windows Installer
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_notes:
+        description: '本次版本更新说明（会直接展示在软件内更新弹窗中）'
+        required: false
+        default: '功能优化与体验提升'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify typecheck and tests
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Build Windows NSIS installer and Portable exe
+        run: npm run package:win
+
+      - name: Generate update-manifest.json with SHA-256
+        id: manifest
+        shell: pwsh
+        run: |
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          $version = $pkg.version
+          $tagName = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { "v$version" }
+          $setupFile = Get-ChildItem -Path dist -Filter "MIMI-Studio-Setup-*.exe" | Select-Object -First 1
+          if (-not $setupFile) {
+            throw "Installer exe not found in dist/"
+          }
+          $hash = (Get-FileHash -Path $setupFile.FullName -Algorithm SHA256).Hash.ToLower()
+          $notes = "${{ github.event.inputs.release_notes }}"
+          if ([string]::IsNullOrWhiteSpace($notes)) {
+            $notes = "MIMI 画室 $tagName 正式发布：包含最新功能与体验优化。升级后原有画室数据目录与加密密钥完全保留。"
+          }
+
+          $manifestObj = [ordered]@{
+            version       = $version
+            tagName       = $tagName
+            releaseDate   = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            notes         = $notes
+            installerName = $setupFile.Name
+            sha256        = $hash
+            sizeBytes     = $setupFile.Length
+            downloadUrl   = "https://github.com/$($env:GITHUB_REPOSITORY)/releases/download/$tagName/$($setupFile.Name)"
+          }
+
+          $manifestPath = Join-Path (Resolve-Path dist).Path "update-manifest.json"
+          $manifestObj | ConvertTo-Json -Depth 4 | Set-Content -Path $manifestPath -Encoding UTF8
+          Write-Output "tag_name=$tagName" >> $env:GITHUB_OUTPUT
+          Write-Output "version=$version" >> $env:GITHUB_OUTPUT
+          Get-Content $manifestPath
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.manifest.outputs.tag_name }}
+          name: MIMI 画室 ${{ steps.manifest.outputs.tag_name }}
+          body: |
+            ### MIMI 画室 ${{ steps.manifest.outputs.tag_name }}
+
+            - **推荐安装更新**：下载 `MIMI-Studio-Setup-${{ steps.manifest.outputs.version }}.exe`（支持软件内一键自动检测与远程更新）
+            - **绿色便携免装版**：下载 `MIMI-Studio-Portable-${{ steps.manifest.outputs.version }}.exe`
+            - **数据安全**：远程升级完全保留原有的画室数据目录（素材、AI 灵感隔离区、约稿单与 `.sai2` 防崩快照）及本机加密 API Key。
+          files: |
+            dist/MIMI-Studio-Setup-*.exe
+            dist/MIMI-Studio-Portable-*.exe
+            dist/update-manifest.json
+          generate_release_notes: true
