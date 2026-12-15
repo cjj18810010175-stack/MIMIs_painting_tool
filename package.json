@@ -1,7 +1,7 @@
 {
   "name": "mimi-studio",
   "productName": "MIMI画室",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "MIMI Studio — SAI2 居家画师全流程温柔工作台（约稿排单、置顶参考浮窗、AI 灵感隔离区、AI 审图查漏、防崩备份、后期滤镜与防盗交稿）",
   "main": "./out/main/index.js",
   "author": "MIMI Studio",
